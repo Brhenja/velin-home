@@ -3,6 +3,7 @@
 mod android;
 mod app;
 mod core;
+mod storage;
 
 #[cfg(target_os = "android")]
 #[no_mangle]
@@ -11,6 +12,7 @@ fn android_main(handle: slint::android::AndroidApp) {
     use std::{cell::Cell, rc::Rc};
 
     let system = android::Android::new(handle.vm_as_ptr().cast(), handle.activity_as_ptr().cast());
+    let db = handle.internal_data_path().map(|dir| dir.join("velin.db"));
     // Se relee la lista al volver al launcher (apps instaladas o borradas).
     let resumed = Rc::new(Cell::new(true));
     let flag = resumed.clone();
@@ -20,5 +22,5 @@ fn android_main(handle: slint::android::AndroidApp) {
         }
     })
     .expect("no se pudo iniciar Slint");
-    app::run(system, resumed).expect("falló la interfaz");
+    app::run(system, resumed, db).expect("falló la interfaz");
 }

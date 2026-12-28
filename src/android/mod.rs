@@ -1,5 +1,5 @@
 //! Consulta y apertura de apps mediante las APIs oficiales, por JNI.
-use crate::core::AppEntry;
+use crate::core::{AppEntry, ICON};
 use jni::{errors::Result, objects::{JObject, JString, JValue}, JNIEnv, JavaVM};
 
 const MAIN: &str = "android.intent.action.MAIN";
@@ -30,7 +30,7 @@ impl Android {
         result
     }
 
-    pub fn list_apps(self) -> Result<Vec<AppEntry>> {
+    pub fn list_apps(self, cached: impl Fn(&str) -> bool) -> Result<Vec<AppEntry>> {
         self.with_env(|env, activity| {
             let intent = launcher_intent(env)?;
             let pm = env.call_method(activity, "getPackageManager",
@@ -54,11 +54,19 @@ impl Android {
                         "Landroid/content/pm/ActivityInfo;")?.l()?;
                     let package = env.get_field(&act, "packageName", "Ljava/lang/String;")?.l()?;
                     let name = env.get_field(&act, "name", "Ljava/lang/String;")?.l()?;
-                    Ok(AppEntry {
+                    let mut entry = AppEntry {
                         label: string(env, label)?,
                         package: string(env, package)?,
                         activity: string(env, name)?,
-                    })
+                        icon: None,
+                    };
+                    if !cached(&entry.id()) {
+                        entry.icon = icon(env, &info, &pm).ok();
+                        if entry.icon.is_none() {
+                            env.exception_clear()?;
+                        }
+                    }
+                    Ok(entry)
                 })?;
                 if app.package != OWN_PACKAGE {
                     apps.push(app);
@@ -101,4 +109,34 @@ fn launcher_intent<'a>(env: &mut JNIEnv<'a>) -> Result<JObject<'a>> {
 
 fn string(env: &mut JNIEnv, object: JObject) -> Result<String> {
     Ok(env.get_string(&JString::from(object))?.into())
+}
+
+/// Dibuja el Drawable (también los adaptativos) en un Bitmap y copia sus píxeles.
+fn icon(env: &mut JNIEnv, info: &JObject, pm: &JObject) -> Result<Vec<u8>> {
+    let side = ICON as i32;
+    let drawable = env.call_method(info, "loadIcon",
+        "(Landroid/content/pm/PackageManager;)Landroid/graphics/drawable/Drawable;",
+        &[JValue::Object(pm)])?.l()?;
+    let config = env.get_static_field("android/graphics/Bitmap$Config", "ARGB_8888",
+        "Landroid/graphics/Bitmap$Config;")?.l()?;
+    let bitmap = env.call_static_method("android/graphics/Bitmap", "createBitmap",
+        "(IILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;",
+        &[JValue::Int(side), JValue::Int(side), JValue::Object(&config)])?.l()?;
+    let canvas = env.new_object("android/graphics/Canvas", "(Landroid/graphics/Bitmap;)V",
+        &[JValue::Object(&bitmap)])?;
+    env.call_method(&drawable, "setBounds", "(IIII)V",
+        &[JValue::Int(0), JValue::Int(0), JValue::Int(side), JValue::Int(side)])?;
+    env.call_method(&drawable, "draw", "(Landroid/graphics/Canvas;)V", &[JValue::Object(&canvas)])?;
+    let array = env.new_int_array(side * side)?;
+    env.call_method(&bitmap, "getPixels", "([IIIIIII)V", &[JValue::Object(&array),
+        JValue::Int(0), JValue::Int(side), JValue::Int(0), JValue::Int(0),
+        JValue::Int(side), JValue::Int(side)])?;
+    let mut pixels = vec![0; (ICON * ICON) as usize];
+    env.get_int_array_region(&array, 0, &mut pixels)?;
+    env.call_method(&bitmap, "recycle", "()V", &[])?;
+    // ARGB de Java a RGBA.
+    Ok(pixels.iter().flat_map(|p| {
+        let [a, r, g, b] = p.to_be_bytes().map(|x| x as u8);
+        [r, g, b, a]
+    }).collect())
 }
