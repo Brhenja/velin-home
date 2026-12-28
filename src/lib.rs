@@ -4,6 +4,7 @@ mod android;
 mod app;
 mod core;
 mod storage;
+mod wallpaper;
 
 #[cfg(target_os = "android")]
 #[no_mangle]
@@ -16,10 +17,16 @@ fn android_main(handle: slint::android::AndroidApp) {
     // Se relee la lista al volver al launcher (apps instaladas o borradas).
     let resumed = Rc::new(Cell::new(true));
     let flag = resumed.clone();
+    let active = Rc::new(Cell::new(true));
+    let visible = active.clone();
     let window = handle.clone();
     slint::android::init_with_event_listener(handle, move |event| {
         let PollEvent::Main(event) = event else { return };
+        if matches!(event, MainEvent::Pause) {
+            visible.set(false);
+        }
         if matches!(event, MainEvent::Resume { .. }) {
+            visible.set(true);
             flag.set(true);
         }
         if matches!(event, MainEvent::Resume { .. } | MainEvent::GainedFocus) {
@@ -29,5 +36,5 @@ fn android_main(handle: slint::android::AndroidApp) {
         }
     })
     .expect("no se pudo iniciar Slint");
-    app::run(system, resumed, db).expect("falló la interfaz");
+    app::run(system, resumed, active, db).expect("falló la interfaz");
 }

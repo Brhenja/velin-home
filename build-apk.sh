@@ -8,7 +8,10 @@ export ANDROID_JAR="$JAR" ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"; rm -rf build && 
 cargo ndk -t armeabi-v7a --platform 26 -o build/apk/lib build --release
 "$BT/aapt2" link -o build/base.apk --manifest android/AndroidManifest.xml -I "$JAR" \
   --min-sdk-version 26 --target-sdk-version 35
-(cd build/apk && zip -qr ../base.apk lib)
+mkdir -p build/classes
+javac -source 8 -target 8 -classpath "$JAR" -d build/classes java/dev/velin/home/*.java
+"$BT/d8" --min-api 26 --lib "$JAR" --output build/apk $(find build/classes -name '*.class')
+(cd build/apk && zip -qr ../base.apk lib classes.dex)
 "$BT/zipalign" -f -p 4 build/base.apk build/aligned.apk
 [ -f debug.keystore ] || keytool -genkeypair -keystore debug.keystore -storepass android \
   -keypass android -alias debug -keyalg RSA -validity 10000 -dname CN=Debug

@@ -8,8 +8,8 @@
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
     </queries>
-    <application android:label="Velin Home" android:hasCode="false">
-        <activity android:name="android.app.NativeActivity" android:exported="true"
+    <application android:label="Velin Home">
+        <activity android:name="dev.velin.home.MainActivity" android:exported="true"
             android:launchMode="singleTask" android:stateNotNeeded="true"
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|density">

@@ -47,10 +47,13 @@ pub fn toggle_slot(slots: &mut Vec<String>, id: &str) {
     }
 }
 
-/// Mueve `id` a la posición `to` (o al final si se pasa).
-pub fn reorder(list: &mut Vec<String>, id: &str, to: usize) {
-    if let Some(from) = list.iter().position(|x| x == id) {
-        let item = list.remove(from);
-        list.insert(to.min(list.len()), item);
+/// Pone una app nueva en la celda `to`; la que estaba pasa a un hueco.
+pub fn insert_slot(slots: &mut Vec<String>, id: &str, to: usize) {
+    if to >= slots.len() {
+        slots.resize(to + 1, String::new());
+    }
+    let old = std::mem::replace(&mut slots[to], id.into());
+    if !old.is_empty() {
+        toggle_slot(slots, &old);
     }
 }

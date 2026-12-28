@@ -18,7 +18,7 @@ impl Android {
         Self { vm: vm as usize, activity: activity as usize }
     }
 
-    fn with_env<T>(self, f: impl FnOnce(&mut JNIEnv, &JObject) -> Result<T>) -> Result<T> {
+    pub(crate) fn with_env<T>(self, f: impl FnOnce(&mut JNIEnv, &JObject) -> Result<T>) -> Result<T> {
         // SAFETY: ver `new`. `JObject` no libera la referencia global de la actividad.
         let vm = unsafe { JavaVM::from_raw(self.vm as *mut _) }?;
         let activity = unsafe { JObject::from_raw(self.activity as jni::sys::jobject) };
@@ -139,11 +139,15 @@ fn icon(env: &mut JNIEnv, info: &JObject, pm: &JObject) -> Result<Vec<u8>> {
     env.call_method(&drawable, "setBounds", "(IIII)V",
         &[JValue::Int(0), JValue::Int(0), JValue::Int(side), JValue::Int(side)])?;
     env.call_method(&drawable, "draw", "(Landroid/graphics/Canvas;)V", &[JValue::Object(&canvas)])?;
-    let array = env.new_int_array(side * side)?;
+    rgba(env, &bitmap, side, side)
+}
+
+pub(crate) fn rgba(env: &mut JNIEnv, bitmap: &JObject, w: i32, h: i32) -> Result<Vec<u8>> {
+    let array = env.new_int_array(w * h)?;
     env.call_method(&bitmap, "getPixels", "([IIIIIII)V", &[JValue::Object(&array),
-        JValue::Int(0), JValue::Int(side), JValue::Int(0), JValue::Int(0),
-        JValue::Int(side), JValue::Int(side)])?;
-    let mut pixels = vec![0; (ICON * ICON) as usize];
+        JValue::Int(0), JValue::Int(w), JValue::Int(0), JValue::Int(0),
+        JValue::Int(w), JValue::Int(h)])?;
+    let mut pixels = vec![0; (w * h) as usize];
     env.get_int_array_region(&array, 0, &mut pixels)?;
     env.call_method(&bitmap, "recycle", "()V", &[])?;
     // ARGB de Java a RGBA.

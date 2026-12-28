@@ -1,5 +1,5 @@
 //! Lógica de la pantalla principal, independiente de Android.
-use crate::{android::Android, core::{place, reorder, toggle, toggle_slot, AppEntry, ICON}, storage::Store};
+use crate::{android::Android, core::{insert_slot, place, toggle, toggle_slot, AppEntry, ICON}, storage::Store};
 use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode, VecModel};
 use std::{cell::{Cell, RefCell}, collections::{HashMap, HashSet}, path::PathBuf, rc::Rc, sync::mpsc, thread, time::Duration};
 
@@ -72,14 +72,6 @@ impl State {
             .filter(|a| show_hidden || !self.hidden.contains(&a.id()))
             .map(|a| self.item(a)).collect();
         drawer.sort_by_cached_key(|i| i.label.to_lowercase());
-        // Sugerencias: las más abiertas desde este launcher.
-        let mut top: Vec<(&String, &u32)> = self.uses.iter()
-            .filter(|(id, _)| !self.hidden.contains(id)).collect();
-        top.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
-        let top: Vec<String> = top.into_iter().map(|(id, _)| id.clone())
-            .filter(|id| self.apps.iter().any(|a| &a.id() == id))
-            .take(ui.get_columns() as usize).collect();
-        ui.set_suggested(self.pick(&top));
         ui.set_drawer(ModelRc::new(VecModel::from(drawer)));
     }
     /// Lee apps e iconos en otro hilo para no congelar la pantalla.
@@ -114,8 +106,9 @@ impl State {
     }
 }
 
-pub fn run(system: Android, resumed: Rc<Cell<bool>>, db: Option<PathBuf>) -> Result<(), slint::PlatformError> {
+pub fn run(system: Android, resumed: Rc<Cell<bool>>, active: Rc<Cell<bool>>, db: Option<PathBuf>) -> Result<(), slint::PlatformError> {
     let ui = MainWindow::new()?;
+    let wall = db.as_ref().map(|p| p.with_file_name("wallpaper"));
     let mut state = State {
         system,
         store: db.and_then(|p| Store::open(&p).ok()),
@@ -161,6 +154,7 @@ pub fn run(system: Android, resumed: Rc<Cell<bool>>, db: Option<PathBuf>) -> Res
     });
 
     let (weak, s) = (ui.as_weak(), state.clone());
+    let file = wall.clone();
     ui.on_act(move |action, id, to| {
         let Some(ui) = weak.upgrade() else { return };
         let mut state = s.borrow_mut();
@@ -183,18 +177,39 @@ pub fn run(system: Android, resumed: Rc<Cell<bool>>, db: Option<PathBuf>) -> Res
                 ui.set_gap(n);
                 return state.save(&ui, "gap", &n.to_string());
             }
-            "move-home" | "move-dock" => {
-                let key = &action.as_str()[5..];
+            "wallpaper" => {
+                if let Err(e) = state.system.pick_wallpaper() {
+                    ui.set_message(format!("No se pudo elegir: {e}").into());
+                }
+                return;
+            }
+            "no-wallpaper" => {
+                if let Some(path) = &file {
+                    let _ = std::fs::remove_file(path);
+                }
+                return;
+            }
+            "to-home" | "to-dock" => {
+                let id = id.to_string();
                 let to = to.max(0) as usize;
-                let list = if key == "home" {
-                    place(&mut state.home, &id, to);
-                    &state.home
+                state.dock.retain(|x| x != &id);
+                if action == "to-home" {
+                    if state.home.contains(&id) {
+                        place(&mut state.home, &id, to);
+                    } else {
+                        insert_slot(&mut state.home, &id, to);
+                    }
                 } else {
-                    reorder(&mut state.dock, &id, to);
-                    &state.dock
-                };
-                let value = list.join("\n");
-                state.save(&ui, key, &value);
+                    if let Some(slot) = state.home.iter_mut().find(|x| **x == id) {
+                        slot.clear();
+                    }
+                    let at = to.min(state.dock.len());
+                    state.dock.insert(at, id);
+                    state.dock.truncate(5);
+                }
+                let (home, dock) = (state.home.join("\n"), state.dock.join("\n"));
+                state.save(&ui, "home", &home);
+                state.save(&ui, "dock", &dock);
                 return state.refresh(&ui);
             }
             "theme" => {
@@ -229,6 +244,54 @@ pub fn run(system: Android, resumed: Rc<Cell<bool>>, db: Option<PathBuf>) -> Res
         let value: Vec<String> = state.names.iter().map(|(k, v)| format!("{k}\t{v}")).collect();
         state.save(&ui, "names", &value.join("\n"));
         state.refresh(&ui);
+    });
+
+    // Fondo: se decodifica en otro hilo cada vez que cambia el archivo.
+    let frames = Rc::new(RefCell::new(Vec::<Image>::new()));
+    let animation = Timer::default();
+    let (weak, shown) = (ui.as_weak(), frames.clone());
+    let mut frame = 0;
+    animation.start(TimerMode::Repeated, Duration::from_millis(100), move || {
+        let frames = shown.borrow();
+        if let (true, true, Some(ui)) = (active.get(), frames.len() > 1, weak.upgrade()) {
+            frame = (frame + 1) % frames.len();
+            ui.set_wallpaper(frames[frame].clone());
+        }
+    });
+    let watch = Timer::default();
+    let weak = ui.as_weak();
+    let mut seen = None;
+    let mut pending: Option<mpsc::Receiver<Result<crate::wallpaper::Frames, String>>> = None;
+    watch.start(TimerMode::Repeated, Duration::from_millis(400), move || {
+        let (Some(ui), Some(path)) = (weak.upgrade(), &wall) else { return };
+        let stamp = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+        if stamp != seen {
+            seen = stamp;
+            frames.borrow_mut().clear();
+            ui.set_has_wallpaper(false);
+            pending = stamp.map(|_| {
+                let (tx, rx) = mpsc::channel();
+                let path = path.clone();
+                thread::spawn(move || {
+                    let _ = tx.send(system.wallpaper(&path).map_err(|e| e.to_string()));
+                });
+                rx
+            });
+        }
+        if let Some(Ok(result)) = pending.as_ref().map(|rx| rx.try_recv()) {
+            pending = None;
+            match result {
+                Ok((w, h, list)) => {
+                    *frames.borrow_mut() = list.iter().map(|rgba| Image::from_rgba8(
+                        SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(rgba, w, h))).collect();
+                    if let Some(first) = frames.borrow().first() {
+                        ui.set_wallpaper(first.clone());
+                        ui.set_has_wallpaper(true);
+                    }
+                }
+                Err(e) => ui.set_message(format!("No se pudo leer el fondo: {e}").into()),
+            }
+        }
     });
 
     let weak = ui.as_weak();
