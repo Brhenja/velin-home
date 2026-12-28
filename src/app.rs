@@ -1,7 +1,7 @@
 //! Lógica de la pantalla principal, independiente de Android.
-use crate::{android::Android, core::{sort_apps, toggle, AppEntry, ICON}, storage::Store};
+use crate::{android::Android, core::{reorder, toggle, AppEntry, ICON}, storage::Store};
 use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode, VecModel};
-use std::{cell::{Cell, RefCell}, collections::HashMap, path::PathBuf, rc::Rc, time::Duration};
+use std::{cell::{Cell, RefCell}, collections::{HashMap, HashSet}, path::PathBuf, rc::Rc, sync::mpsc, thread, time::Duration};
 
 slint::include_modules!();
 
@@ -30,6 +30,8 @@ struct State {
     home: Vec<String>,
     dock: Vec<String>,
     hidden: Vec<String>,
+    names: HashMap<String, String>,
+    loading: Option<mpsc::Receiver<Result<Vec<AppEntry>, String>>>,
 }
 
 impl State {
@@ -45,9 +47,12 @@ impl State {
         let id = app.id();
         Item {
             icon: self.icons.get(&id).cloned().unwrap_or_default(),
-            label: app.label.as_str().into(),
+            label: self.name(app).into(),
             id: id.into(),
         }
+    }
+    fn name<'a>(&'a self, app: &'a AppEntry) -> &'a str {
+        self.names.get(&app.id()).unwrap_or(&app.label)
     }
     fn pick(&self, ids: &[String]) -> ModelRc<Item> {
         let items: Vec<Item> = ids.iter()
@@ -60,14 +65,30 @@ impl State {
         ui.set_dock(self.pick(&self.dock));
         let query = ui.get_query().to_lowercase();
         let show_hidden = ui.get_show_hidden();
-        let drawer: Vec<Item> = self.apps.iter()
-            .filter(|a| a.label.to_lowercase().contains(&query))
+        let mut drawer: Vec<Item> = self.apps.iter()
+            .filter(|a| self.name(a).to_lowercase().contains(&query))
             .filter(|a| show_hidden || !self.hidden.contains(&a.id()))
             .map(|a| self.item(a)).collect();
+        drawer.sort_by_cached_key(|i| i.label.to_lowercase());
         ui.set_drawer(ModelRc::new(VecModel::from(drawer)));
     }
-    fn reload(&mut self, ui: &MainWindow) {
-        match self.system.list_apps(|id| self.icons.contains_key(id)) {
+    /// Lee apps e iconos en otro hilo para no congelar la pantalla.
+    fn reload(&mut self) {
+        if self.loading.is_some() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        let system = self.system;
+        let cached: HashSet<String> = self.icons.keys().cloned().collect();
+        thread::spawn(move || {
+            let _ = tx.send(system.list_apps(|id| cached.contains(id)).map_err(|e| e.to_string()));
+        });
+        self.loading = Some(rx);
+    }
+    fn poll(&mut self, ui: &MainWindow) {
+        let Some(Ok(result)) = self.loading.as_ref().map(|rx| rx.try_recv()) else { return };
+        self.loading = None;
+        match result {
             Ok(mut list) => {
                 for app in &mut list {
                     if let Some(rgba) = app.icon.take() {
@@ -75,7 +96,6 @@ impl State {
                         self.icons.insert(app.id(), Image::from_rgba8(buffer));
                     }
                 }
-                sort_apps(&mut list);
                 self.apps = list;
                 self.refresh(ui);
             }
@@ -94,12 +114,19 @@ pub fn run(system: Android, resumed: Rc<Cell<bool>>, db: Option<PathBuf>) -> Res
         home: Vec::new(),
         dock: Vec::new(),
         hidden: Vec::new(),
+        names: HashMap::new(),
+        loading: None,
     };
     let lines = |text: String| text.lines().map(String::from).collect::<Vec<_>>();
     state.home = lines(state.read("home"));
     state.dock = lines(state.read("dock"));
     state.hidden = lines(state.read("hidden"));
+    state.names = state.read("names").lines()
+        .filter_map(|l| l.split_once('\t'))
+        .map(|(id, name)| (id.into(), name.into())).collect();
     ui.set_columns(state.read("columns").parse().unwrap_or(4));
+    ui.set_icon_px(state.read("icon").parse().unwrap_or(52));
+    ui.set_gap(state.read("gap").parse().unwrap_or(8));
     ui.set_dark(state.read("dark") != "0");
     update_clock(&ui);
     let state = Rc::new(RefCell::new(state));
@@ -114,7 +141,7 @@ pub fn run(system: Android, resumed: Rc<Cell<bool>>, db: Option<PathBuf>) -> Res
     });
 
     let (weak, s) = (ui.as_weak(), state.clone());
-    ui.on_act(move |action, id| {
+    ui.on_act(move |action, id, to| {
         let Some(ui) = weak.upgrade() else { return };
         let mut state = s.borrow_mut();
         let list = match action.as_str() {
@@ -125,6 +152,24 @@ pub fn run(system: Android, resumed: Rc<Cell<bool>>, db: Option<PathBuf>) -> Res
                 let n = if ui.get_columns() >= 6 { 3 } else { ui.get_columns() + 1 };
                 ui.set_columns(n);
                 return state.save(&ui, "columns", &n.to_string());
+            }
+            "icon" => {
+                let n = if ui.get_icon_px() >= 60 { 44 } else { ui.get_icon_px() + 8 };
+                ui.set_icon_px(n);
+                return state.save(&ui, "icon", &n.to_string());
+            }
+            "gap" => {
+                let n = if ui.get_gap() >= 24 { 0 } else { ui.get_gap() + 8 };
+                ui.set_gap(n);
+                return state.save(&ui, "gap", &n.to_string());
+            }
+            "move-home" | "move-dock" => {
+                let key = &action.as_str()[5..];
+                let list = if key == "home" { &mut state.home } else { &mut state.dock };
+                reorder(list, &id, to.max(0) as usize);
+                let value = list.join("\n");
+                state.save(&ui, key, &value);
+                return state.refresh(&ui);
             }
             "theme" => {
                 ui.set_dark(!ui.get_dark());
@@ -141,14 +186,30 @@ pub fn run(system: Android, resumed: Rc<Cell<bool>>, db: Option<PathBuf>) -> Res
         state.refresh(&ui);
     });
 
+    let (weak, s) = (ui.as_weak(), state.clone());
+    ui.on_rename(move |id, name| {
+        let Some(ui) = weak.upgrade() else { return };
+        let mut state = s.borrow_mut();
+        let name = name.trim().replace(['\n', '\t'], " ");
+        if name.is_empty() {
+            state.names.remove(id.as_str());
+        } else {
+            state.names.insert(id.to_string(), name);
+        }
+        let value: Vec<String> = state.names.iter().map(|(k, v)| format!("{k}\t{v}")).collect();
+        state.save(&ui, "names", &value.join("\n"));
+        state.refresh(&ui);
+    });
+
     let weak = ui.as_weak();
     let timer = Timer::default();
-    timer.start(TimerMode::Repeated, Duration::from_millis(500), move || {
+    timer.start(TimerMode::Repeated, Duration::from_millis(150), move || {
         if let Some(ui) = weak.upgrade() {
             update_clock(&ui);
             if resumed.replace(false) {
-                state.borrow_mut().reload(&ui);
+                state.borrow_mut().reload();
             }
+            state.borrow_mut().poll(&ui);
         }
     });
     ui.run()

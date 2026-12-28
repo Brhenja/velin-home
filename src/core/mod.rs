@@ -16,9 +16,6 @@ impl AppEntry {
     }
 }
 
-pub fn sort_apps(apps: &mut [AppEntry]) {
-    apps.sort_by_cached_key(|a| a.label.to_lowercase());
-}
 
 /// Agrega o quita `id`, conservando el orden.
 pub fn toggle(list: &mut Vec<String>, id: &str) {
@@ -27,5 +24,13 @@ pub fn toggle(list: &mut Vec<String>, id: &str) {
             list.remove(i);
         }
         None => list.push(id.into()),
+    }
+}
+
+/// Mueve `id` a la posición `to` (o al final si se pasa).
+pub fn reorder(list: &mut Vec<String>, id: &str, to: usize) {
+    if let Some(from) = list.iter().position(|x| x == id) {
+        let item = list.remove(from);
+        list.insert(to.min(list.len()), item);
     }
 }

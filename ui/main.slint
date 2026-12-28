@@ -4,9 +4,9 @@ component Button inherits Rectangle {
     in property <string> text;
     in property <color> ink;
     callback clicked;
-    height: 44px;
-    border-radius: 8px;
-    background: area.pressed ? #80808050 : #80808025;
+    height: 46px;
+    border-radius: 14px;
+    background: area.pressed ? #80808060 : #80808028;
     area := TouchArea { clicked => { root.clicked(); } }
     Text { text: root.text; color: root.ink; }
 }
@@ -14,42 +14,70 @@ component Button inherits Rectangle {
 component Tile inherits Rectangle {
     in property <Item> item;
     in property <color> ink;
+    in property <length> size;
     in property <bool> named: true;
-    property <bool> held;
+    out property <bool> held;
+    property <length> dx;
+    property <length> dy;
     callback open;
-    callback hold;
+    callback menu;
+    callback drop(length, length);
     area := TouchArea {
-        pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.held = false; } }
-        clicked => { if (!root.held) { root.open(); } }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) { root.held = false; }
+            if (e.kind == PointerEventKind.up && root.held) {
+                if (abs(root.dx / 1px) + abs(root.dy / 1px) < 16) { root.menu(); } else { root.drop(root.dx, root.dy); }
+            }
+            if (e.kind != PointerEventKind.down) { root.held = false; root.dx = 0; root.dy = 0; }
+        }
+        moved => { if (root.held) { root.dx = self.mouse-x - self.pressed-x; root.dy = self.mouse-y - self.pressed-y; } }
+        clicked => { if (abs((self.mouse-x - self.pressed-x) / 1px) < 16 && !root.held) { root.open(); } }
     }
     Timer {
-        interval: 500ms;
+        interval: 380ms;
         running: area.pressed && !root.held;
-        triggered => { root.held = true; root.hold(); }
+        triggered => { root.held = true; }
     }
-    Image { source: root.item.icon; width: 52px; height: 52px; y: 8px; x: (parent.width - self.width) / 2; }
+    icon := Image {
+        property <length> side: root.held ? root.size * 1.2 : area.pressed ? root.size * 0.9 : root.size;
+        animate side { duration: 100ms; }
+        source: root.item.icon;
+        width: self.side; height: self.side;
+        x: (parent.width - self.width) / 2 + root.dx;
+        y: 8px + (root.size - self.height) / 2 + root.dy;
+    }
     if root.named: Text {
-        y: 64px; x: 2px; width: parent.width - 4px;
+        y: root.size + 14px; x: 2px; width: parent.width - 4px;
         text: root.item.label; color: root.ink; font-size: 12px;
         horizontal-alignment: center; overflow: elide;
     }
 }
 
-component Grid inherits Flickable {
+component Grid inherits Rectangle {
     in property <[Item]> items;
     in property <int> columns;
     in property <color> ink;
+    in property <length> size;
+    in property <length> row-h;
+    out property <bool> busy;
     callback open(string);
-    callback hold(Item);
+    callback menu(Item);
+    callback move(string, int);
     property <length> cell: self.width / self.columns;
-    content-height: ceil(self.items.length / self.columns) * 90px;
+    height: ceil(self.items.length / self.columns) * self.row-h;
     for app[i] in root.items: Tile {
         x: mod(i, root.columns) * root.cell;
-        y: floor(i / root.columns) * 90px;
-        width: root.cell; height: 90px;
-        item: app; ink: root.ink;
+        y: floor(i / root.columns) * root.row-h;
+        width: root.cell; height: root.row-h;
+        item: app; ink: root.ink; size: root.size;
+        changed held => { root.busy = self.held; }
         open => { root.open(app.id); }
-        hold => { root.hold(app); }
+        menu => { root.busy = false; root.menu(app); }
+        drop(dx, dy) => {
+            root.busy = false;
+            root.move(app.id, max(0, round((self.y + dy) / root.row-h)) * root.columns
+                + clamp(round((self.x + dx) / root.cell), 0, root.columns - 1));
+        }
     }
 }
 
@@ -61,77 +89,131 @@ export component MainWindow inherits Window {
     in property <[Item]> dock;
     in property <[Item]> drawer;
     in-out property <int> columns: 4;
+    in-out property <int> icon-px: 52;
+    in-out property <int> gap: 8;
     in-out property <bool> dark: true;
-    out property <string> query;
+    in-out property <string> query;
     out property <bool> show-hidden;
     property <bool> all-apps;
+    property <bool> settings;
     property <Item> selected;
     property <color> ink: dark ? #f2f5f7 : #15191d;
+    property <color> paper: dark ? #101418 : #eef1f4;
+    property <length> size: icon-px * 1px;
+    property <length> row-h: size + (34 + gap) * 1px;
     callback open(string);
-    callback act(string, string);
-    background: dark ? #101418 : #eef1f4;
+    callback act(string, string, int);
+    callback rename(string, string);
+    background: paper;
 
-    VerticalLayout {
-        padding: 12px;
-        padding-top: 36px;
-        spacing: 8px;
-        if !root.all-apps: VerticalLayout {
-            spacing: 8px;
-            Text { text: root.time; color: root.ink; font-size: 56px; font-weight: 300; horizontal-alignment: center; }
-            Text { text: root.date; color: root.ink; horizontal-alignment: center; }
-            Grid {
-                vertical-stretch: 1;
-                items: root.home; columns: root.columns; ink: root.ink;
-                open(id) => { root.open(id); }
-                hold(item) => { root.selected = item; }
-            }
-            HorizontalLayout {
-                height: 68px;
-                for app in root.dock: Tile {
-                    item: app; named: false;
-                    open => { root.open(app.id); }
-                    hold => { root.selected = app; }
-                }
-            }
-            Button { text: "Todas las apps"; ink: root.ink; clicked => { root.all-apps = true; } }
-        }
-        if root.all-apps: VerticalLayout {
-            spacing: 8px;
+    SwipeGestureHandler {
+        handle-swipe-up: !grid.busy;
+        swiped => { root.all-apps = true; }
+        VerticalLayout {
+            padding: 12px; padding-top: 40px; spacing: 10px;
+            Text { text: root.time; color: root.ink; font-size: 64px; font-weight: 200; horizontal-alignment: center; }
+            Text { text: root.date; color: root.ink; opacity: 0.7; horizontal-alignment: center; }
             Rectangle {
-                height: 44px; border-radius: 8px; background: #80808025;
-                if search.text == "": Text { text: "Buscar"; color: #808890; }
-                search := TextInput {
-                    x: 12px; width: parent.width - 24px; height: parent.height;
-                    vertical-alignment: center; single-line: true; color: root.ink;
-                    edited => { root.query = self.text; root.act("search", ""); }
+                vertical-stretch: 1;
+                grid := Grid {
+                    y: 12px; width: parent.width;
+                    items: root.home; columns: root.columns; ink: root.ink; size: root.size; row-h: root.row-h;
+                    open(id) => { root.open(id); }
+                    menu(app) => { root.selected = app; }
+                    move(id, to) => { root.act("move-home", id, to); }
                 }
             }
-            HorizontalLayout {
-                spacing: 6px;
-                Button { text: "Inicio"; ink: root.ink; clicked => { root.all-apps = false; root.query = ""; root.act("search", ""); } }
-                Button { text: root.columns + " col."; ink: root.ink; clicked => { root.act("columns", ""); } }
-                Button { text: root.dark ? "Claro" : "Oscuro"; ink: root.ink; clicked => { root.act("theme", ""); } }
-                Button { text: root.show-hidden ? "Ocultar" : "Ver ocultas"; ink: root.ink; clicked => { root.show-hidden = !root.show-hidden; root.act("search", ""); } }
-            }
-            Grid {
-                vertical-stretch: 1;
-                items: root.drawer; columns: root.columns; ink: root.ink;
-                open(id) => { root.open(id); }
-                hold(item) => { root.selected = item; }
+            Text { text: "Deslizá hacia arriba para ver las apps"; color: root.ink; opacity: 0.45; font-size: 12px; horizontal-alignment: center; }
+            Rectangle {
+                height: root.size + 20px; border-radius: 22px; background: #80808028;
+                for app[i] in root.dock: Tile {
+                    x: i * self.width;
+                    width: parent.width / max(1, root.dock.length); height: parent.height;
+                    item: app; size: root.size; named: false;
+                    open => { root.open(app.id); }
+                    menu => { root.selected = app; }
+                    drop(dx, dy) => { root.act("move-dock", app.id, max(0, round((self.x + dx) / self.width))); }
+                }
             }
         }
-        Text { text: root.message; color: #e5534b; wrap: word-wrap; }
     }
 
-    if root.selected.id != "": Rectangle {
-        background: #000000b0;
-        TouchArea { clicked => { root.selected.id = ""; } }
+    Rectangle {
+        y: root.all-apps ? 0px : root.height;
+        animate y { duration: 220ms; easing: ease-out; }
+        width: root.width; height: root.height;
+        background: root.paper;
+        TouchArea { }
         VerticalLayout {
-            alignment: center; padding: 32px; spacing: 8px;
-            Text { text: root.selected.label; color: white; font-size: 20px; horizontal-alignment: center; }
-            Button { text: "Poner o quitar de inicio"; ink: white; clicked => { root.act("home", root.selected.id); root.selected.id = ""; } }
-            Button { text: "Poner o quitar del dock"; ink: white; clicked => { root.act("dock", root.selected.id); root.selected.id = ""; } }
-            Button { text: "Ocultar o mostrar en la lista"; ink: white; clicked => { root.act("hidden", root.selected.id); root.selected.id = ""; } }
+            padding: 12px; padding-top: 28px; spacing: 10px;
+            SwipeGestureHandler {
+                height: 28px;
+                handle-swipe-down: true;
+                swiped => { root.all-apps = false; }
+                TouchArea { clicked => { root.all-apps = false; } }
+                Rectangle { width: 44px; height: 5px; border-radius: 3px; background: #808890; }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Rectangle {
+                    horizontal-stretch: 1; height: 46px; border-radius: 23px; background: #80808028;
+                    if search.text == "": Text { text: "Buscar apps"; color: #808890; }
+                    search := TextInput {
+                        x: 18px; width: parent.width - 36px; height: parent.height;
+                        vertical-alignment: center; single-line: true; color: root.ink;
+                        text <=> root.query;
+                        edited => { root.act("refresh", "", 0); }
+                    }
+                }
+                Button { width: 84px; text: "Ajustes"; ink: root.ink; clicked => { root.settings = !root.settings; } }
+            }
+            if root.settings: HorizontalLayout {
+                spacing: 6px;
+                Button { text: root.columns + " col."; ink: root.ink; clicked => { root.act("columns", "", 0); } }
+                Button { text: "Icono " + root.icon-px; ink: root.ink; clicked => { root.act("icon", "", 0); } }
+                Button { text: "Espacio " + root.gap; ink: root.ink; clicked => { root.act("gap", "", 0); } }
+                Button { text: root.dark ? "Claro" : "Oscuro"; ink: root.ink; clicked => { root.act("theme", "", 0); } }
+                Button { text: root.show-hidden ? "Ocultar" : "Ocultas"; ink: root.ink; clicked => { root.show-hidden = !root.show-hidden; root.act("refresh", "", 0); } }
+            }
+            Flickable {
+                vertical-stretch: 1;
+                content-height: all.height;
+                all := Grid {
+                    y: 0; width: parent.width;
+                    items: root.drawer; columns: root.columns; ink: root.ink; size: root.size; row-h: root.row-h;
+                    open(id) => { root.open(id); }
+                    menu(app) => { root.selected = app; }
+                }
+            }
+        }
+    }
+
+    Text { y: 8px; text: root.message; color: #e5534b; }
+
+    if root.selected.id != "": Rectangle {
+        background: #000000a0;
+        TouchArea { clicked => { root.selected.id = ""; } }
+        Rectangle {
+            x: 8px; width: parent.width - 16px; height: sheet.preferred-height;
+            y: 48px;
+            border-radius: 22px; background: root.paper;
+            TouchArea { }
+            sheet := VerticalLayout {
+                padding: 16px; spacing: 8px;
+                Rectangle {
+                    height: 46px; border-radius: 14px; background: #80808028;
+                    name := TextInput {
+                        x: 14px; width: parent.width - 28px; height: parent.height;
+                        vertical-alignment: center; single-line: true; color: root.ink;
+                        text: root.selected.label;
+                    }
+                }
+                Button { text: "Guardar nombre"; ink: root.ink; clicked => { root.rename(root.selected.id, name.text); root.selected.id = ""; } }
+                Button { text: "Restaurar nombre"; ink: root.ink; clicked => { root.rename(root.selected.id, ""); root.selected.id = ""; } }
+                Button { text: "Poner o quitar de inicio"; ink: root.ink; clicked => { root.act("home", root.selected.id, 0); root.selected.id = ""; } }
+                Button { text: "Poner o quitar del dock"; ink: root.ink; clicked => { root.act("dock", root.selected.id, 0); root.selected.id = ""; } }
+                Button { text: "Ocultar o mostrar en la lista"; ink: root.ink; clicked => { root.act("hidden", root.selected.id, 0); root.selected.id = ""; } }
+            }
         }
     }
 }
