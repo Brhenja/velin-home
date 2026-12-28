@@ -88,6 +88,7 @@ export component MainWindow inherits Window {
     in property <[Item]> home;
     in property <[Item]> dock;
     in property <[Item]> drawer;
+    in property <[Item]> suggested;
     in-out property <int> columns: 4;
     in-out property <int> icon-px: 52;
     in-out property <int> gap: 8;
@@ -111,10 +112,16 @@ export component MainWindow inherits Window {
         swiped => { root.all-apps = true; }
         VerticalLayout {
             padding: 12px; padding-top: 40px; spacing: 10px;
-            Text { text: root.time; color: root.ink; font-size: 64px; font-weight: 200; horizontal-alignment: center; }
-            Text { text: root.date; color: root.ink; opacity: 0.7; horizontal-alignment: center; }
+            Text { text: root.date; color: root.ink; font-size: 24px; horizontal-alignment: left; }
+            Text { text: root.time; color: root.ink; opacity: 0.7; font-size: 16px; horizontal-alignment: left; }
             Rectangle {
                 vertical-stretch: 1;
+                bg := TouchArea { }
+                Timer {
+                    interval: 500ms;
+                    running: bg.pressed;
+                    triggered => { root.settings = true; root.all-apps = true; }
+                }
                 grid := Grid {
                     y: 12px; width: parent.width;
                     items: root.home; columns: root.columns; ink: root.ink; size: root.size; row-h: root.row-h;
@@ -123,9 +130,8 @@ export component MainWindow inherits Window {
                     move(id, to) => { root.act("move-home", id, to); }
                 }
             }
-            Text { text: "Deslizá hacia arriba para ver las apps"; color: root.ink; opacity: 0.45; font-size: 12px; horizontal-alignment: center; }
             Rectangle {
-                height: root.size + 20px; border-radius: 22px; background: #80808028;
+                height: root.size + 20px;
                 for app[i] in root.dock: Tile {
                     x: i * self.width;
                     width: parent.width / max(1, root.dock.length); height: parent.height;
@@ -135,6 +141,12 @@ export component MainWindow inherits Window {
                     drop(dx, dy) => { root.act("move-dock", app.id, max(0, round((self.x + dx) / self.width))); }
                 }
             }
+            Rectangle {
+                height: 50px; border-radius: 25px;
+                background: pill.pressed ? #80808060 : #80808030;
+                Text { x: 20px; text: "Buscar apps"; color: root.ink; opacity: 0.6; }
+                pill := TouchArea { clicked => { root.all-apps = true; search.focus(); } }
+            }
         }
     }
 
@@ -143,6 +155,7 @@ export component MainWindow inherits Window {
         animate y { duration: 220ms; easing: ease-out; }
         width: root.width; height: root.height;
         background: root.paper;
+        border-top-left-radius: 28px; border-top-right-radius: 28px;
         TouchArea { }
         VerticalLayout {
             padding: 12px; padding-top: 28px; spacing: 10px;
@@ -174,6 +187,15 @@ export component MainWindow inherits Window {
                 Button { text: "Espacio " + root.gap; ink: root.ink; clicked => { root.act("gap", "", 0); } }
                 Button { text: root.dark ? "Claro" : "Oscuro"; ink: root.ink; clicked => { root.act("theme", "", 0); } }
                 Button { text: root.show-hidden ? "Ocultar" : "Ocultas"; ink: root.ink; clicked => { root.show-hidden = !root.show-hidden; root.act("refresh", "", 0); } }
+            }
+            if root.query == "" && root.suggested.length > 0: VerticalLayout {
+                spacing: 8px;
+                Grid {
+                    items: root.suggested; columns: root.columns; ink: root.ink; size: root.size; row-h: root.row-h;
+                    open(id) => { root.open(id); }
+                    menu(app) => { root.selected = app; }
+                }
+                Rectangle { height: 1px; background: #80808050; }
             }
             Flickable {
                 vertical-stretch: 1;

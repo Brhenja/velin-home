@@ -31,6 +31,7 @@ struct State {
     dock: Vec<String>,
     hidden: Vec<String>,
     names: HashMap<String, String>,
+    uses: HashMap<String, u32>,
     loading: Option<mpsc::Receiver<Result<Vec<AppEntry>, String>>>,
 }
 
@@ -70,6 +71,14 @@ impl State {
             .filter(|a| show_hidden || !self.hidden.contains(&a.id()))
             .map(|a| self.item(a)).collect();
         drawer.sort_by_cached_key(|i| i.label.to_lowercase());
+        // Sugerencias: las más abiertas desde este launcher.
+        let mut top: Vec<(&String, &u32)> = self.uses.iter()
+            .filter(|(id, _)| !self.hidden.contains(id)).collect();
+        top.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+        let top: Vec<String> = top.into_iter().map(|(id, _)| id.clone())
+            .filter(|id| self.apps.iter().any(|a| &a.id() == id))
+            .take(ui.get_columns() as usize).collect();
+        ui.set_suggested(self.pick(&top));
         ui.set_drawer(ModelRc::new(VecModel::from(drawer)));
     }
     /// Lee apps e iconos en otro hilo para no congelar la pantalla.
@@ -115,6 +124,7 @@ pub fn run(system: Android, resumed: Rc<Cell<bool>>, db: Option<PathBuf>) -> Res
         dock: Vec::new(),
         hidden: Vec::new(),
         names: HashMap::new(),
+        uses: HashMap::new(),
         loading: None,
     };
     let lines = |text: String| text.lines().map(String::from).collect::<Vec<_>>();
@@ -124,6 +134,9 @@ pub fn run(system: Android, resumed: Rc<Cell<bool>>, db: Option<PathBuf>) -> Res
     state.names = state.read("names").lines()
         .filter_map(|l| l.split_once('\t'))
         .map(|(id, name)| (id.into(), name.into())).collect();
+    state.uses = state.read("uses").lines()
+        .filter_map(|l| l.split_once('\t'))
+        .filter_map(|(id, n)| Some((id.into(), n.parse().ok()?))).collect();
     ui.set_columns(state.read("columns").parse().unwrap_or(4));
     ui.set_icon_px(state.read("icon").parse().unwrap_or(52));
     ui.set_gap(state.read("gap").parse().unwrap_or(8));
@@ -133,10 +146,16 @@ pub fn run(system: Android, resumed: Rc<Cell<bool>>, db: Option<PathBuf>) -> Res
 
     let (weak, s) = (ui.as_weak(), state.clone());
     ui.on_open(move |id| {
-        let state = s.borrow();
-        let Some(app) = state.apps.iter().find(|a| a.id() == id.as_str()) else { return };
-        if let (Err(e), Some(ui)) = (state.system.launch(app), weak.upgrade()) {
-            ui.set_message(format!("No se pudo abrir {}: {e}", app.label).into());
+        let mut state = s.borrow_mut();
+        let Some(app) = state.apps.iter().find(|a| a.id() == id.as_str()).cloned() else { return };
+        let Some(ui) = weak.upgrade() else { return };
+        match state.system.launch(&app) {
+            Ok(()) => {
+                *state.uses.entry(app.id()).or_insert(0) += 1;
+                let value: Vec<String> = state.uses.iter().map(|(k, n)| format!("{k}\t{n}")).collect();
+                state.save(&ui, "uses", &value.join("\n"));
+            }
+            Err(e) => ui.set_message(format!("No se pudo abrir {}: {e}", app.label).into()),
         }
     });
 
