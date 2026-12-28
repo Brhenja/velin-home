@@ -1,0 +1,11 @@
+name: APK
+on: [push, workflow_dispatch]
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable && rustup target add aarch64-linux-android && cargo install cargo-ndk --locked
+      - run: ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" bash build-apk.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: velin-home, path: build/velin-home.apk }

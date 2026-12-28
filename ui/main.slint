@@ -1,0 +1,12 @@
+export component MainWindow inherits Window {
+    in property <string> time;
+    in property <string> date;
+    background: #101418;
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 4px;
+        Text { text: root.time; color: #f2f5f7; font-size: 72px; font-weight: 300; horizontal-alignment: center; }
+        Text { text: root.date; color: #9fb0bd; font-size: 18px; horizontal-alignment: center; }
+    }
+}
