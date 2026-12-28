@@ -1,9 +1,24 @@
 //! Punto de entrada. Android carga una librería (cdylib), no un `main`.
+#![cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod android;
 mod app;
+mod core;
 
 #[cfg(target_os = "android")]
 #[no_mangle]
-fn android_main(android: slint::android::AndroidApp) {
-    slint::android::init(android).expect("no se pudo iniciar Slint");
-    app::run().expect("falló la interfaz");
+fn android_main(handle: slint::android::AndroidApp) {
+    use slint::android::android_activity::{MainEvent, PollEvent};
+    use std::{cell::Cell, rc::Rc};
+
+    let system = android::Android::new(handle.vm_as_ptr().cast(), handle.activity_as_ptr().cast());
+    // Se relee la lista al volver al launcher (apps instaladas o borradas).
+    let resumed = Rc::new(Cell::new(true));
+    let flag = resumed.clone();
+    slint::android::init_with_event_listener(handle, move |event| {
+        if matches!(event, PollEvent::Main(MainEvent::Resume { .. })) {
+            flag.set(true);
+        }
+    })
+    .expect("no se pudo iniciar Slint");
+    app::run(system, resumed).expect("falló la interfaz");
 }

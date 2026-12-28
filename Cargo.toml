@@ -9,6 +9,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2"] }
 libc = "0.2" # hora local sin sumar una librería de fechas
+jni = "0.21" # acceso a PackageManager e Intents
 
 [target.'cfg(target_os = "android")'.dependencies]
 slint = { version = "1.19", default-features = false, features = ["backend-android-activity-06"] }
