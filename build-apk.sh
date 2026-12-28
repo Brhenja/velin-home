@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
 JAR=$(ls "$ANDROID_HOME"/platforms/*/android.jar | sort -V | tail -1)
 export ANDROID_JAR="$JAR" ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"; rm -rf build && mkdir -p build/apk/lib
-cargo ndk -t arm64-v8a --platform 26 -o build/apk/lib build --release
+cargo ndk -t armeabi-v7a --platform 26 -o build/apk/lib build --release
 "$BT/aapt2" link -o build/base.apk --manifest android/AndroidManifest.xml -I "$JAR" \
   --min-sdk-version 26 --target-sdk-version 35
 (cd build/apk && zip -qr ../base.apk lib)
