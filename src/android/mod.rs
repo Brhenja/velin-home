@@ -76,6 +76,18 @@ impl Android {
         })
     }
 
+    /// Oculta los botones de navegación; deslizar desde el borde los muestra.
+    /// Debe llamarse en el hilo de la interfaz.
+    pub fn immersive(self) -> Result<()> {
+        self.with_env(|env, activity| {
+            let window = env.call_method(activity, "getWindow", "()Landroid/view/Window;", &[])?.l()?;
+            let view = env.call_method(&window, "getDecorView", "()Landroid/view/View;", &[])?.l()?;
+            // LAYOUT_STABLE | LAYOUT_HIDE_NAVIGATION | HIDE_NAVIGATION | IMMERSIVE_STICKY
+            env.call_method(&view, "setSystemUiVisibility", "(I)V", &[JValue::Int(0x1302)])?;
+            Ok(())
+        })
+    }
+
     pub fn launch(self, app: &AppEntry) -> Result<()> {
         self.with_env(|env, activity| {
             let intent = launcher_intent(env)?;

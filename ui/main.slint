@@ -28,7 +28,7 @@ component Tile inherits Rectangle {
             if (e.kind == PointerEventKind.up && root.held) {
                 if (abs(root.dx / 1px) + abs(root.dy / 1px) < 16) { root.menu(); } else { root.drop(root.dx, root.dy); }
             }
-            if (e.kind != PointerEventKind.down) { root.held = false; root.dx = 0; root.dy = 0; }
+            if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) { root.held = false; root.dx = 0; root.dy = 0; }
         }
         moved => { if (root.held) { root.dx = self.mouse-x - self.pressed-x; root.dy = self.mouse-y - self.pressed-y; } }
         clicked => { if (abs((self.mouse-x - self.pressed-x) / 1px) < 16 && !root.held) { root.open(); } }
@@ -60,6 +60,8 @@ component Grid inherits Rectangle {
     in property <length> size;
     in property <length> row-h;
     out property <bool> busy;
+    in property <int> max-rows: 999;
+    out property <length> used;
     callback open(string);
     callback menu(Item);
     callback move(string, int);
@@ -70,12 +72,13 @@ component Grid inherits Rectangle {
         y: floor(i / root.columns) * root.row-h;
         width: root.cell; height: root.row-h;
         item: app; ink: root.ink; size: root.size;
+        visible: app.id != "";
         changed held => { root.busy = self.held; }
         open => { root.open(app.id); }
         menu => { root.busy = false; root.menu(app); }
         drop(dx, dy) => {
             root.busy = false;
-            root.move(app.id, max(0, round((self.y + dy) / root.row-h)) * root.columns
+            root.move(app.id, clamp(round((self.y + dy) / root.row-h), 0, root.max-rows - 1) * root.columns
                 + clamp(round((self.x + dx) / root.cell), 0, root.columns - 1));
         }
     }
@@ -94,6 +97,7 @@ export component MainWindow inherits Window {
     in-out property <int> gap: 8;
     in-out property <bool> dark: true;
     in-out property <string> query;
+    out property <length> scrolled: -list.content-y;
     out property <bool> show-hidden;
     property <bool> all-apps;
     property <bool> settings;
@@ -124,6 +128,7 @@ export component MainWindow inherits Window {
                 }
                 grid := Grid {
                     y: 12px; width: parent.width;
+                    max-rows: max(1, floor((parent.height - 12px) / root.row-h));
                     items: root.home; columns: root.columns; ink: root.ink; size: root.size; row-h: root.row-h;
                     open(id) => { root.open(id); }
                     menu(app) => { root.selected = app; }
@@ -197,7 +202,7 @@ export component MainWindow inherits Window {
                 }
                 Rectangle { height: 1px; background: #80808050; }
             }
-            Flickable {
+            list := Flickable {
                 vertical-stretch: 1;
                 content-height: all.height;
                 all := Grid {

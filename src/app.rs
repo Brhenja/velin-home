@@ -1,5 +1,5 @@
 //! Lógica de la pantalla principal, independiente de Android.
-use crate::{android::Android, core::{reorder, toggle, AppEntry, ICON}, storage::Store};
+use crate::{android::Android, core::{place, reorder, toggle, toggle_slot, AppEntry, ICON}, storage::Store};
 use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode, VecModel};
 use std::{cell::{Cell, RefCell}, collections::{HashMap, HashSet}, path::PathBuf, rc::Rc, sync::mpsc, thread, time::Duration};
 
@@ -57,8 +57,9 @@ impl State {
     }
     fn pick(&self, ids: &[String]) -> ModelRc<Item> {
         let items: Vec<Item> = ids.iter()
-            .filter_map(|id| self.apps.iter().find(|a| &a.id() == id))
-            .map(|a| self.item(a)).collect();
+            .map(|id| self.apps.iter().find(|a| &a.id() == id)
+                .map(|a| self.item(a)).unwrap_or_default())
+            .collect();
         ModelRc::new(VecModel::from(items))
     }
     fn refresh(&self, ui: &MainWindow) {
@@ -184,8 +185,14 @@ pub fn run(system: Android, resumed: Rc<Cell<bool>>, db: Option<PathBuf>) -> Res
             }
             "move-home" | "move-dock" => {
                 let key = &action.as_str()[5..];
-                let list = if key == "home" { &mut state.home } else { &mut state.dock };
-                reorder(list, &id, to.max(0) as usize);
+                let to = to.max(0) as usize;
+                let list = if key == "home" {
+                    place(&mut state.home, &id, to);
+                    &state.home
+                } else {
+                    reorder(&mut state.dock, &id, to);
+                    &state.dock
+                };
                 let value = list.join("\n");
                 state.save(&ui, key, &value);
                 return state.refresh(&ui);
@@ -196,7 +203,11 @@ pub fn run(system: Android, resumed: Rc<Cell<bool>>, db: Option<PathBuf>) -> Res
             }
             _ => return state.refresh(&ui),
         };
-        toggle(list, &id);
+        if action == "home" {
+            toggle_slot(list, &id);
+        } else {
+            toggle(list, &id);
+        }
         if action == "dock" {
             list.truncate(5);
         }

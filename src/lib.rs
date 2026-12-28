@@ -16,9 +16,16 @@ fn android_main(handle: slint::android::AndroidApp) {
     // Se relee la lista al volver al launcher (apps instaladas o borradas).
     let resumed = Rc::new(Cell::new(true));
     let flag = resumed.clone();
+    let window = handle.clone();
     slint::android::init_with_event_listener(handle, move |event| {
-        if matches!(event, PollEvent::Main(MainEvent::Resume { .. })) {
+        let PollEvent::Main(event) = event else { return };
+        if matches!(event, MainEvent::Resume { .. }) {
             flag.set(true);
+        }
+        if matches!(event, MainEvent::Resume { .. } | MainEvent::GainedFocus) {
+            window.run_on_java_main_thread(Box::new(move || {
+                let _ = system.immersive();
+            }));
         }
     })
     .expect("no se pudo iniciar Slint");
